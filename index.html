@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>最強の買いたいものリスト</title>
+  <style>
+    /* CSS: ライトモード・ダークモードのスタイリング */
+    :root {
+      --bg-color: #f4f4f9;
+      --text-color: #333;
+      --card-bg: #fff;
+      --border-color: #ddd;
+      --btn-bg: #007bff;
+      --btn-color: #fff;
+      --danger-color: #ff4d4d;
+      --warning-color: #ff9900;
+    }
+
+    [data-theme="dark"] {
+      --bg-color: #121212;
+      --text-color: #f4f4f9;
+      --card-bg: #1e1e1e;
+      --border-color: #333;
+      --btn-bg: #339af0;
+    }
+
+    body {
+      background-color: var(--bg-color);
+      color: var(--text-color);
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      transition: background-color 0.3s, color 0.3s;
+      margin: 0;
+      padding: 20px;
+      max-width: 600px;
+      margin: auto;
+    }
+
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+    }
+
+    .controls {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 20px;
+    }
+
+    input[type="text"] {
+      flex: 1;
+      padding: 10px;
+      border: 1px solid var(--border-color);
+      border-radius: 5px;
+      background-color: var(--card-bg);
+      color: var(--text-color);
+    }
+
+    button {
+      padding: 10px 15px;
+      border: none;
+      border-radius: 5px;
+      background-color: var(--btn-bg);
+      color: var(--btn-color);
+      cursor: pointer;
+      font-weight: bold;
+      transition: opacity 0.2s;
+    }
+
+    button:hover { opacity: 0.8; }
+    
+    .btn-share-all { background-color: #28a745; }
+    .btn-theme { background-color: #6c757d; }
+
+    .list-container {
+      display: flex;
+      flex-direction: column;
+      gap: 15px;
+    }
+
+    .item-card {
+      background-color: var(--card-bg);
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      padding: 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+    }
+
+    .item-content {
+      display: flex;
+      gap: 15px;
+      cursor: pointer;
+      text-decoration: none;
+      color: inherit;
+    }
+
+    .item-img {
+      width: 80px;
+      height: 80px;
+      object-fit: contain;
+      border-radius: 5px;
+      background-color: #fff;
+    }
+
+    .item-info { flex: 1; }
+    .item-title { font-weight: bold; margin: 0 0 5px 0; font-size: 14px; }
+    .item-site { font-size: 12px; color: #888; }
+    
+    .warning-badge {
+      display: inline-block;
+      background-color: var(--warning-color);
+      color: #fff;
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: 3px;
+      margin-top: 5px;
+    }
+
+    .item-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="header">
+    <h2>買いたいものリスト</h2>
+    <div>
+      <button class="btn-theme" onclick="toggleTheme()">🌓 テーマ</button>
+      <button class="btn-share-all" onclick="shareAll()">📤 まとめて共有</button>
+    </div>
+  </div>
+
+  <div class="controls">
+    <input type="text" id="urlInput" placeholder="Amazonや楽天のURLを貼り付け">
+    <button onclick="addItem()">追加</button>
+  </div>
+
+  <div class="list-container" id="listContainer">
+    </div>
+
+  <script>
+    // ★重要: ここに無料で取得したGeminiのAPIキーを入れる（絶対に公開しないこと！）
+    const GEMINI_API_KEY = ""; 
+    
+    let savedItems = []; // URLを保存しておく配列
+
+    // ダークモード/ライトモードの切り替え
+    function toggleTheme() {
+      const body = document.body;
+      if (body.getAttribute('data-theme') === 'dark') {
+        body.removeAttribute('data-theme');
+      } else {
+        body.setAttribute('data-theme', 'dark');
+      }
+    }
+
+    // アイテムを追加するメインの関数
+    async function addItem() {
+      const urlInput = document.getElementById('urlInput');
+      const url = urlInput.value.trim();
+      
+      if (!url) return alert('URLを入力してね！');
+      
+      const button = document.querySelector('.controls button');
+      button.innerText = '取得中...';
+      button.disabled = true;
+
+      try {
+        // 無料のMicrolink APIを使ってURLから商品名や画像を抜き出す
+        const response = await fetch(`https://api.microlink.io?url=${encodeURIComponent(url)}`);
+        const data = await response.json();
+
+        if (data.status === 'success') {
+          const info = data.data;
+          const title = info.title || 'タイトル取得不可';
+          const image = info.image?.url || 'https://via.placeholder.com/80?text=No+Image';
+          const siteName = info.publisher || new URL(url).hostname; // サイト名取得
+
+          // AIに安全性を確認する（非同期で実行）
+          let safetyStatus = "判定中...";
+          
+          const item = { url, title, image, siteName, safetyStatus };
+          savedItems.push(item);
+          renderList();
+          
+          urlInput.value = ''; // 入力欄を空にする
+
+          // AIチェックを裏で走らせる
+          checkSafety(siteName, savedItems.length - 1);
+
+        } else {
+          alert('サイト情報の取得に失敗しました。対応していないサイトかも！');
+        }
+      } catch (error) {
+        console.error(error);
+        alert('エラーが発生しました。');
+      } finally {
+        button.innerText = '追加';
+        button.disabled = false;
+      }
+    }
+
+    // Gemini APIにサイトが安全か聞く関数
+    async function checkSafety(siteName, index) {
+      if (GEMINI_API_KEY === "ここにAPIキーを貼り付けてね") {
+         savedItems[index].safetyStatus = "未実装";
+         renderList();
+         return;
+      }
+
+      const prompt = `「${siteName}」というショッピングサイトは一般的に安全ですか？「安全」「注意が必要」「危険」のどれかの単語を含めて10文字以内で短く答えて。`;
+
+      try {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${GEMINI_API_KEY}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }]
+          })
+        });
+        
+        const aiData = await res.json();
+        const aiResponse = aiData.candidates[0].content.parts[0].text;
+        
+        savedItems[index].safetyStatus = aiResponse;
+        renderList();
+      } catch (e) {
+        savedItems[index].safetyStatus = "未実装";
+        renderList();
+      }
+    }
+
+    // リストを画面に表示する関数
+    function renderList() {
+      const container = document.getElementById('listContainer');
+      container.innerHTML = ''; // 一度空にする
+
+      savedItems.forEach((item, index) => {
+        const warningHTML = item.safetyStatus.includes('注意') || item.safetyStatus.includes('危険') 
+          ? `<span class="warning-badge">⚠️ AI警告: ${item.safetyStatus}</span>` 
+          : `<span style="font-size: 11px; color: gray;">AI判定: ${item.safetyStatus}</span>`;
+
+        const card = document.createElement('div');
+        card.className = 'item-card';
+        card.innerHTML = `
+          <a href="${item.url}" target="_blank" class="item-content">
+            <img src="${item.image}" alt="画像" class="item-img">
+            <div class="item-info">
+              <p class="item-title">${item.title}</p>
+              <p class="item-site">ショップ: ${item.siteName}</p>
+              ${warningHTML}
+            </div>
+          </a>
+          <div class="item-actions">
+            <button onclick="shareSingle('${item.url}', '${item.title.replace(/'/g, "\\'")}')">🔗 共有</button>
+            <button style="background-color: var(--danger-color);" onclick="deleteItem(${index})">削除</button>
+          </div>
+        `;
+        container.appendChild(card);
+      });
+    }
+
+    // 単体のアイテムを共有（iOS/Androidの標準シェア機能）
+    function shareSingle(url, title) {
+      if (navigator.share) {
+        navigator.share({ title: title, url: url })
+          .catch(console.error);
+      } else {
+        alert('お使いのブラウザは共有機能に対応していません。\nURL: ' + url);
+      }
+    }
+
+    // すべてのURLをまとめて共有
+    function shareAll() {
+      if (savedItems.length === 0) return alert('リストが空です！');
+      
+      let textToShare = "【私の買いたいものリスト】\n\n";
+      savedItems.forEach(item => {
+        textToShare += `・${item.title}\n${item.url}\n\n`;
+      });
+
+      if (navigator.share) {
+        navigator.share({ title: '買いたいものリスト', text: textToShare })
+          .catch(console.error);
+      } else {
+        navigator.clipboard.writeText(textToShare);
+        alert('クリップボードにコピーしました！');
+      }
+    }
+
+    // アイテムの削除
+    function deleteItem(index) {
+      savedItems.splice(index, 1);
+      renderList();
+    }
+  </script>
+</body>
+</html>
